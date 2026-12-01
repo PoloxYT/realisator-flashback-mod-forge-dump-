@@ -1309,18 +1309,21 @@ public final class ReplayManager {
 
     /** Mode local à un replay : F3+F4 vanilla envoie sinon une commande à un serveur absent. */
     public static void switchLocalMode(Minecraft mc, GameType mode) {
-        if (!isReady() || mc.gameMode == null || mc.player == null) return;
-        // Le ClientPacketListener est un canal simulé : aucun serveur ne renverra
-        // un paquet d'abilities ni de gamemode. Appliquer le changement local entier.
+        if (!isReady() || mc.gameMode == null || mc.player == null || mode == null) return;
+
         if (mode == GameType.CREATIVE) {
             playing = false;
             previewing = false;
             stopFollow();
         }
+
+        // This is a local replay mode only. Do not call LocalPlayer.onGameModeChanged:
+        // the replay's ClientPacketListener is synthetic and that vanilla callback
+        // is not required to update the local interaction manager or abilities.
         editorMode = mode;
         mc.gameMode.setLocalMode(mode);
         mode.updatePlayerAbilities(mc.player.getAbilities());
-        mc.player.onGameModeChanged(mode);
+
         if (mode == GameType.SPECTATOR) {
             mc.player.getAbilities().flying = true;
         } else if (mode == GameType.CREATIVE) {
@@ -1329,9 +1332,7 @@ public final class ReplayManager {
             mc.player.getAbilities().mayBuild = true;
             mc.player.getAbilities().instabuild = true;
         }
-        // Le mode Créatif n'est pas un Screen : la main, E, les clics et les
-        // raccourcis ne marchent que si Minecraft retrouve son pipeline de jeu.
-        // À la sortie du sélecteur F3+F4, on supprime donc tout écran.
+
         if (mode == GameType.CREATIVE) {
             mc.execute(() -> {
                 if (isCreativeEditing()) mc.setScreen(null);
