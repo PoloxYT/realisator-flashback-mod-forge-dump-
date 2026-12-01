@@ -1,0 +1,37 @@
+name: Temporary Realisator F3+F4 fix build
+
+on:
+  push:
+    branches:
+      - chatgpt/fix-f3f4-creative-20261201
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build Forge 1.20.1 mod
+        working-directory: sources-0.5.4.26/realisator-05424-work
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon build
+
+      - name: Upload compiled JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: realisator-f3f4-fix-build
+          path: sources-0.5.4.26/realisator-05424-work/build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 7
