@@ -1,0 +1,34 @@
+name: Temporary Realisator 0.5.4.26 source validation
+
+on:
+  push:
+    branches:
+      - chatgpt/retrieve-sources-05426-20261201
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source archive
+        uses: actions/checkout@v4
+
+      - name: Verify archive checksum and ZIP integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="realisator-0.5.4.26-sources.zip"
+          test -s "$archive"
+          echo "9ad617a7abf8709e2bb2ad9d4e18d0e772819ca4373bfc3de9e160e2a333689e  $archive" | sha256sum --check
+          unzip -tq "$archive"
+          unzip -l "$archive"
+
+      - name: Upload archive for source inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: realisator-0.5.4.26-sources
+          path: realisator-0.5.4.26-sources.zip
+          if-no-files-found: error
+          retention-days: 1
