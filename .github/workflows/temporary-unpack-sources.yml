@@ -1,0 +1,41 @@
+name: Temporary unpack Realisator 0.5.4.26 sources
+
+on:
+  push:
+    branches:
+      - chatgpt/retrieve-sources-05426-20261201
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt/retrieve-sources-05426-20261201
+          fetch-depth: 0
+
+      - name: Verify and extract source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="realisator-0.5.4.26-sources.zip"
+          echo "9ad617a7abf8709e2bb2ad9d4e18d0e772819ca4373bfc3de9e160e2a333689e  $archive" | sha256sum --check
+          unzip -tq "$archive"
+          mkdir -p sources-0.5.4.26
+          unzip -q "$archive" -d sources-0.5.4.26
+
+      - name: Publish extracted source files on temporary branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b chatgpt/unpack-05426-source-20261201
+          git add sources-0.5.4.26
+          git commit -m "Expose extracted Realisator 0.5.4.26 sources for audit"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD
