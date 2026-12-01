@@ -97,6 +97,17 @@ jobs:
 
           python3 - <<'PY'
           from pathlib import Path
+          mixins = Path("src/main/resources/realisator.mixins.json")
+          data = mixins.read_text()
+          if '"ReplayNameTagMixin"' not in data:
+              anchor = '    "PlayerSkinMixin",\n'
+              if anchor not in data:
+                  raise SystemExit("Could not locate mixin registration anchor")
+              data = data.replace(anchor, anchor + '    "ReplayNameTagMixin",\n')
+          if '"ReplayNameTagMixin"' not in data:
+              raise SystemExit("ReplayNameTagMixin was not registered")
+          mixins.write_text(data)
+
           props = Path("gradle.properties")
           data = props.read_text()
           if "mod_version=0.5.4.24" in data:
