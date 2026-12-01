@@ -1,9 +1,8 @@
 name: Temporary Realisator source retrieval
 
 on:
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
