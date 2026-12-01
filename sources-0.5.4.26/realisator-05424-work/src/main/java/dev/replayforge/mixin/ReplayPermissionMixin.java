@@ -8,17 +8,15 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * The replay world is driven by a synthetic client connection, so its LocalPlayer
- * normally has no operator permission level. Vanilla therefore refuses to open
- * the F3+F4 game-mode switcher. Grant only the minimum level required while a
- * replay is fully ready; normal worlds and multiplayer permissions are unchanged.
+ * The synthetic replay connection has no server permission packet. Grant the
+ * local F3+F4 switcher permission for the entire replay lifetime, not only after
+ * the loading phase, without changing permissions in ordinary worlds.
  */
 @Mixin(LocalPlayer.class)
 public abstract class ReplayPermissionMixin {
     @Inject(method = "getPermissionLevel()I", at = @At("HEAD"), cancellable = true)
     private void realisator$replayGameModePermission(CallbackInfoReturnable<Integer> cir) {
-        if (ReplayManager.isReady()) {
-            // Level 2 is sufficient for the vanilla game-mode switcher.
+        if (ReplayManager.isActive()) {
             cir.setReturnValue(2);
         }
     }
