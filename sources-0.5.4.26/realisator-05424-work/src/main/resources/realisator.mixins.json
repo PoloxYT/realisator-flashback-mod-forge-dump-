@@ -1,0 +1,29 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.replayforge.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "realisator.refmap.json",
+  "client": [
+    "ConnectionMixin",
+    "WindowMixin",
+    "MinecraftAccess",
+    "GameRendererMixin",
+    "PlayerSkinMixin",
+    "ReplayNameTagMixin",
+    "GameModeSwitcherMixin",
+    "LocalPlayerModeMixin",
+    "ReplayPermissionMixin",
+    "ReplayChatSessionMixin",
+    "MinecraftExportClockMixin",
+    "MinecraftFrameTimeMixin",
+    "ClientLevelExportClockMixin",
+    "LevelExportClockMixin",
+    "LevelBlockEntityInvoker",
+    "ReplayEntityInterpolationMixin",
+    "WalkAnimationStateAccess"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

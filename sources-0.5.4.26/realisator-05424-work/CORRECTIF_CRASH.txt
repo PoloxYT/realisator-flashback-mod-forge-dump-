@@ -1,0 +1,16 @@
+ReplayForge - correctif crash StackOverflowError (27 octobre 2026)
+
+Cause confirmée par le journal : RenderTickEvent -> ReplayManager.pump() -> startSegmentLoad() -> ClientboundLoginPacket -> Minecraft.updateLevel() -> RenderTickEvent (réentrée), puis empilement infini.
+
+Modifications dans src/main/java/dev/replayforge/playback/ReplayManager.java :
+- Protection pumping pour empêcher les appels imbriqués à pump(), avec try/finally.
+- La logique existante est conservée dans pumpInternal().
+- applyPacket() ne capture plus les erreurs fatales de la JVM (catch Exception au lieu de Throwable).
+
+Le fichier JAR corrigé est dans build/libs/replayforge-1.20.1-0.1.0.jar.
+Une copie indépendante est fournie également à côté de ce ZIP.
+
+Installation : remplacer l'ancien replayforge-1.20.1-0.1.0.jar du dossier mods (ne pas garder deux versions de ReplayForge).
+
+Validation : classe Java contrôlée, archives ZIP/JAR testées. Pas de lancement du jeu dans cet environnement.
+Le JAR a été corrigé sur les bytecodes du binaire initial, car Gradle et les dépendances Forge ne sont pas présents localement.
