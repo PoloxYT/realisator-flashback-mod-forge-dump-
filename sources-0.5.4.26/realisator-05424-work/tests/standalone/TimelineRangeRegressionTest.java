@@ -1,6 +1,8 @@
 package test;
 
 import dev.replayforge.edit.Timeline;
+import dev.replayforge.edit.Keyframe;
+import dev.replayforge.edit.Interp;
 
 public final class TimelineRangeRegressionTest {
     private static int assertions;
@@ -53,6 +55,31 @@ public final class TimelineRangeRegressionTest {
         range(200, -1);
         Timeline.clampRangeToDuration(100);
         check(Timeline.inPoint == 100 && Timeline.outPoint == -1, "single marker clamped");
+
+        // The editor must keep explicit range handles interactive with zero or one camera keyframe.
+        Timeline.clear();
+        range(250, -1);
+        long[] visible = Timeline.visibleRange(1000);
+        check(visible[0] == 250 && visible[1] == 1000, "in marker remains visible with no camera keyframes");
+
+        range(-1, 700);
+        visible = Timeline.visibleRange(1000);
+        check(visible[0] == 0 && visible[1] == 700, "out marker remains visible with no camera keyframes");
+
+        range(200, 800);
+        visible = Timeline.visibleRange(1000);
+        check(visible[0] == 200 && visible[1] == 800, "both explicit markers remain visible with no camera keyframes");
+
+        Timeline.clear();
+        Timeline.add(new Keyframe(300, 0, 0, 0, 0, 0, 0, 70, Interp.SMOOTH));
+        visible = Timeline.visibleRange(1000);
+        check(visible[0] == 0 && visible[1] == 1000, "one keyframe without markers keeps the full replay range");
+
+        Timeline.clear();
+        Timeline.add(new Keyframe(200, 0, 0, 0, 0, 0, 0, 70, Interp.SMOOTH));
+        Timeline.add(new Keyframe(800, 0, 0, 0, 0, 0, 0, 70, Interp.SMOOTH));
+        visible = Timeline.visibleRange(1000);
+        check(visible[0] == 200 && visible[1] == 800, "two keyframes define the default visible range");
 
         System.out.println("OK: " + assertions + " export-range checks passed");
     }
