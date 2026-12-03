@@ -104,6 +104,8 @@ public class EditorScreen extends Screen {
     private Drag drag = Drag.NONE;
     private double dragStartX, dragStartY, panStartView;
     private long dragDelta, lastClickTime;
+    /** Offset between the mouse and the selected export-range handle, in replay milliseconds. */
+    private double rangeDragOffsetMs;
     private KeyRef lastClickKey;
     private Win dragWin;
     private int dragOffX, dragOffY;
@@ -683,10 +685,37 @@ public class EditorScreen extends Screen {
         return Timeline.visibleRange(ReplayManager.duration());
     }
 
-    private void drawRangeHandle(GuiGraphics g, double x, int rb) {
-        if (!Double.isFinite(x) || x < areaX() - 2.0 || x > width + 2.0) return;
-        int px = (int) Math.round(x);
-        g.fill(px - 2, rb - 9, px + 2, rb, 0xFFFFFFFF);
+    /**
+     * Keep range handles reachable when the timeline is zoomed or panned and
+     * the real marker lies outside the viewport. The handle is pinned to the
+     * nearest visible edge; dragging it will auto-pan the timeline.
+     */
+    private int rangeHandleX(long time) {
+        double x = timeToX(time);
+        double min = areaX() + 4.0;
+        double max = Math.max(min, width - 4.0);
+        if (!Double.isFinite(x)) return (int) Math.round(min);
+        return (int) Math.round(Math.max(min, Math.min(max, x)));
+    }
+
+    private void drawRangeHandle(GuiGraphics g, long time, int rb) {
+        int px = rangeHandleX(time);
+        g.fill(px - 4, rb - 11, px + 5, rb + 1, 0xFFFFFFFF);
+        g.fill(px - 1, rb - 9, px + 2, rb - 1, Ui.PINK);
+    }
+
+    private void autoPanRangeHandle(double mx) {
+        // A small steady pan lets a handle continue moving after it reaches
+        // the edge of the visible timeline. Values stay in milliseconds.
+        if (drag == Drag.OUT && mx >= width - 10.0) {
+            viewStart += 100.0;
+        } else if (drag == Drag.IN && mx <= areaX() + 10.0) {
+            viewStart = Math.max(0.0, viewStart - 100.0);
+        }
+    }
+
+    private long rangeDragTime(double mx) {
+        return Math.round((xToTime(mx) + rangeDragOffsetMs) / 50.0) * 50L;
     }
 
     private void drawCanvas(GuiGraphics g, List<Integer> rows) {
@@ -725,8 +754,8 @@ public class EditorScreen extends Screen {
             int left = (int) Math.max(ax, Math.min(width, x0));
             int right = (int) Math.max(ax, Math.min(width, x1));
             if (right > left) g.fill(left, rb - 5, right, rb - 1, Ui.PINK);
-            drawRangeHandle(g, x0, rb);
-            drawRangeHandle(g, x1, rb);
+            drawRangeHandle(g, rg[0], rb);
+            drawRangeHandle(g, rg[1], rb);
         }
 
         for (Marker m : ReplayManager.markers()) {
@@ -794,10 +823,19 @@ public class EditorScreen extends Screen {
         if (my < rb) {
             if (button != 0) return true;
             long[] rg = shownRange();
-            double xin = timeToX(rg[0]), xout = timeToX(rg[1]);
-            if (my >= rb - 10 && Math.abs(mx - xin) <= 5) { checkpoint(); drag = Drag.IN; }
-            else if (my >= rb - 10 && Math.abs(mx - xout) <= 5) { checkpoint(); drag = Drag.OUT; }
-            else {
+            int xin = rangeHandleX(rg[0]), xout = rangeHandleX(rg[1]);
+            double din = Math.abs(mx - xin), dout = Math.abs(mx - xout);
+            boolean inHit = my >= rb - 13 && my <= rb + 2 && din <= 10.0;
+            boolean outHit = my >= rb - 13 && my <= rb + 2 && dout <= 10.0;
+            if (inHit || outHit) {
+                checkpoint();
+                // If the handles overlap on a short range, pick the one nearest
+                // the cursor instead of always selecting the start marker.
+                drag = inHit && (!outHit || din < dout) ? Drag.IN : Drag.OUT;
+                long marker = drag == Drag.IN ? rg[0] : rg[1];
+                rangeDragOffsetMs = marker - xToTime(mx);
+                dragStartX = mx;
+            } else {
                 drag = Drag.SCRUB;
                 scrubTo(mx, false);
             }
@@ -1029,6 +1067,7 @@ public class EditorScreen extends Screen {
                 dragWin.y = Mth.clamp((int) my - dragOffY, 0, Math.max(0, height - 20));
             }
             case IN -> {
+                autoPanRangeHandle(mx);
                 long duration = Math.max(0L, ReplayManager.duration());
                 if (duration == 0L) {
                     Timeline.inPoint = Timeline.outPoint = -1L;
@@ -1039,11 +1078,12 @@ public class EditorScreen extends Screen {
                             : Math.min(shownRange()[1], duration);
                     end = Math.max(minSpan, end);
                     Timeline.outPoint = end;
-                    Timeline.inPoint = Math.max(0L, Math.min(snap(mx), end - minSpan));
+                    Timeline.inPoint = Math.max(0L, Math.min(rangeDragTime(mx), end - minSpan));
                 }
                 Timeline.touch();
             }
             case OUT -> {
+                autoPanRangeHandle(mx);
                 long duration = Math.max(0L, ReplayManager.duration());
                 if (duration == 0L) {
                     Timeline.inPoint = Timeline.outPoint = -1L;
@@ -1054,7 +1094,7 @@ public class EditorScreen extends Screen {
                             : Math.max(0L, Math.min(shownRange()[0], duration));
                     start = Math.min(start, duration - minSpan);
                     Timeline.inPoint = start;
-                    Timeline.outPoint = Math.min(duration, Math.max(snap(mx), start + minSpan));
+                    Timeline.outPoint = Math.min(duration, Math.max(rangeDragTime(mx), start + minSpan));
                 }
                 Timeline.touch();
             }
