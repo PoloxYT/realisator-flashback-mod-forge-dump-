@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - chatgpt/fix-f3f4-creative-20261201
+      - chatgpt/fix-replay-segment-reload-20261203
 
 permissions:
   contents: read
