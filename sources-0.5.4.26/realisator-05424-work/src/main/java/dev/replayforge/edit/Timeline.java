@@ -92,6 +92,27 @@ public final class Timeline {
     private static long clampMarker(long marker, long max) {
         return marker < 0L ? -1L : Math.min(marker, max);
     }
+
+    /**
+     * Visible export-range handles. Explicit markers remain visible even when
+     * fewer than two camera keyframes exist (Exporter.range() is then null).
+     * With no explicit markers, preserve the normal keyframe-derived range.
+     */
+    public static long[] visibleRange(long duration) {
+        long max = Math.max(0L, duration);
+        if (max == 0L) return new long[]{0L, 0L};
+
+        long start = KEYS.size() >= 2 ? KEYS.get(0).time() : 0L;
+        long end = KEYS.size() >= 2 ? KEYS.get(KEYS.size() - 1).time() : max;
+
+        if (inPoint >= 0L) start = Math.min(inPoint, max);
+        if (outPoint >= 0L) end = Math.min(outPoint, max);
+
+        start = Math.max(0L, Math.min(start, max));
+        end = Math.max(0L, Math.min(end, max));
+        if (end <= start) return new long[]{0L, max};
+        return new long[]{start, end};
+    }
     public static final int BLOCK_TRACK = 1 + ScalarTrack.values().length;
     private static final boolean[] ENABLED = new boolean[2 + ScalarTrack.values().length];
     private static final boolean[] VISIBLE = new boolean[2 + ScalarTrack.values().length];
