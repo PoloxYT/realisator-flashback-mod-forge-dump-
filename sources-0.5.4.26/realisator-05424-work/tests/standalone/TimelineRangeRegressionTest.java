@@ -81,6 +81,38 @@ public final class TimelineRangeRegressionTest {
         visible = Timeline.visibleRange(1000);
         check(visible[0] == 200 && visible[1] == 800, "two keyframes define the default visible range");
 
+        // Regression: a lone IN marker at the replay end used to force the
+        // OUT boundary to stay at duration because of the mandatory 50ms span.
+        Timeline.clear();
+        range(1000, -1);
+        visible = Timeline.visibleRange(1000);
+        check(visible[0] == 950 && visible[1] == 1000,
+                "IN at replay end is normalized to a movable 50ms interval");
+        Timeline.moveRangeEnd(500, 1000);
+        check(Timeline.inPoint == 450 && Timeline.outPoint == 500,
+                "moving OUT left also shifts IN left instead of pinning OUT at duration");
+
+        // Same failure when the lone IN marker lies after the last camera keyframe.
+        Timeline.clear();
+        Timeline.add(new Keyframe(200, 0, 0, 0, 0, 0, 0, 70, Interp.SMOOTH));
+        Timeline.add(new Keyframe(800, 0, 0, 0, 0, 0, 0, 70, Interp.SMOOTH));
+        range(900, -1);
+        visible = Timeline.visibleRange(1000);
+        check(visible[0] == 900 && visible[1] == 1000,
+                "late IN marker extends default range to replay end");
+        Timeline.moveRangeEnd(700, 1000);
+        check(Timeline.inPoint == 650 && Timeline.outPoint == 700,
+                "OUT remains movable when IN is later than the final camera keyframe");
+
+        // Setting either marker through a shortcut must preserve a valid interval.
+        Timeline.clear();
+        Timeline.setInPoint(1000, 1000);
+        check(Timeline.inPoint == 950 && Timeline.outPoint == 1000,
+                "setting IN at duration clamps to a valid interval");
+        Timeline.setOutPoint(400, 1000);
+        check(Timeline.inPoint == 350 && Timeline.outPoint == 400,
+                "setting OUT before IN shifts IN back instead of creating an inverted range");
+
         System.out.println("OK: " + assertions + " export-range checks passed");
     }
 }
