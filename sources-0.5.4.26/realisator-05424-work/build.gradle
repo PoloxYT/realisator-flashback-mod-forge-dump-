@@ -68,3 +68,22 @@ tasks.named('jar', Jar).configure {
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+def timelineRangeRegressionClasses = layout.buildDirectory.dir('classes/java/timelineRangeRegression')
+
+tasks.register('compileTimelineRangeRegressionTest', JavaCompile) {
+    source = file('tests/standalone/TimelineRangeRegressionTest.java')
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = timelineRangeRegressionClasses
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('timelineRangeRegressionTest', JavaExec) {
+    dependsOn tasks.named('compileTimelineRangeRegressionTest')
+    classpath = files(timelineRangeRegressionClasses) + sourceSets.main.runtimeClasspath
+    mainClass = 'test.TimelineRangeRegressionTest'
+}
+
+tasks.named('check').configure {
+    dependsOn tasks.named('timelineRangeRegressionTest')
+}
