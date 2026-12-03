@@ -680,8 +680,7 @@ public class EditorScreen extends Screen {
     }
 
     private long[] shownRange() {
-        long[] r = Exporter.range();
-        return r != null ? r : new long[]{0, ReplayManager.duration()};
+        return Timeline.visibleRange(ReplayManager.duration());
     }
 
     private void drawRangeHandle(GuiGraphics g, double x, int rb) {
