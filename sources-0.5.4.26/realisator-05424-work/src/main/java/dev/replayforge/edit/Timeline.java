@@ -94,24 +94,121 @@ public final class Timeline {
     }
 
     /**
-     * Visible export-range handles. Explicit markers remain visible even when
-     * fewer than two camera keyframes exist (Exporter.range() is then null).
-     * With no explicit markers, preserve the normal keyframe-derived range.
+     * Return a valid export interval. The in/out markers may be only partially
+     * specified. In particular, an in marker at/after the last camera keyframe
+     * must not make the display fall back to the full replay while the raw
+     * inPoint remains pinned at duration.
      */
     public static long[] visibleRange(long duration) {
         long max = Math.max(0L, duration);
         if (max == 0L) return new long[]{0L, 0L};
 
+        long minSpan = Math.min(50L, max);
+        boolean hasIn = inPoint >= 0L;
+        boolean hasOut = outPoint >= 0L;
+
         long start = KEYS.size() >= 2 ? KEYS.get(0).time() : 0L;
         long end = KEYS.size() >= 2 ? KEYS.get(KEYS.size() - 1).time() : max;
-
-        if (inPoint >= 0L) start = Math.min(inPoint, max);
-        if (outPoint >= 0L) end = Math.min(outPoint, max);
-
         start = Math.max(0L, Math.min(start, max));
         end = Math.max(0L, Math.min(end, max));
-        if (end <= start) return new long[]{0L, max};
+
+        if (hasIn) start = Math.max(0L, Math.min(inPoint, max));
+        if (hasOut) end = Math.max(0L, Math.min(outPoint, max));
+
+        // A lone in marker later than the keyframe-derived end means the
+        // intended interval continues to the replay end, not [0, duration].
+        if (hasIn && !hasOut && end <= start) end = max;
+        if (!hasIn && hasOut && end <= start) start = 0L;
+
+        if (end - start < minSpan) {
+            if (hasIn && !hasOut) {
+                if (start <= max - minSpan) end = start + minSpan;
+                else {
+                    start = max - minSpan;
+                    end = max;
+                }
+            } else if (!hasIn && hasOut) {
+                if (end >= minSpan) start = Math.min(start, end - minSpan);
+                else {
+                    start = 0L;
+                    end = minSpan;
+                }
+            } else if (hasIn && hasOut) {
+                if (end >= minSpan) start = end - minSpan;
+                else {
+                    start = 0L;
+                    end = minSpan;
+                }
+            } else {
+                start = 0L;
+                end = max;
+            }
+        }
+
+        start = Math.max(0L, Math.min(start, max - minSpan));
+        end = Math.max(start + minSpan, Math.min(end, max));
         return new long[]{start, end};
+    }
+
+    /** Move the start marker while preserving a valid interval of at least 50 ms. */
+    public static void moveRangeStart(long requestedStart, long duration) {
+        long max = Math.max(0L, duration);
+        if (max == 0L) {
+            inPoint = outPoint = -1L;
+            touch();
+            return;
+        }
+
+        long minSpan = Math.min(50L, max);
+        long[] currentRange = visibleRange(max);
+        long start = Math.max(0L, Math.min(requestedStart, max - minSpan));
+        long end = currentRange[1];
+        if (end < start + minSpan) end = Math.min(max, start + minSpan);
+
+        inPoint = start;
+        outPoint = end;
+        touch();
+    }
+
+    /** Move the end marker; move the start left when needed instead of pinning the end. */
+    public static void moveRangeEnd(long requestedEnd, long duration) {
+        long max = Math.max(0L, duration);
+        if (max == 0L) {
+            inPoint = outPoint = -1L;
+            touch();
+            return;
+        }
+
+        long minSpan = Math.min(50L, max);
+        long[] currentRange = visibleRange(max);
+        long end = Math.max(minSpan, Math.min(requestedEnd, max));
+        long start = currentRange[0];
+
+        // Important edge case: if the previous in marker was at the replay end,
+        // the old code forced end >= duration and made the right edge immovable.
+        if (end < start + minSpan) start = Math.max(0L, end - minSpan);
+
+        inPoint = start;
+        outPoint = end;
+        touch();
+    }
+
+    public static void setInPoint(long time, long duration) {
+        if (time < 0L) {
+            inPoint = -1L;
+            touch();
+        } else {
+            moveRangeStart(time, duration);
+        }
+    }
+
+    public static void setOutPoint(long time, long duration) {
+        if (time < 0L) {
+            outPoint = -1L;
+            touch();
+        } else {
+            moveRangeEnd(time, duration);
+        }
     }
     public static final int BLOCK_TRACK = 1 + ScalarTrack.values().length;
     private static final boolean[] ENABLED = new boolean[2 + ScalarTrack.values().length];
