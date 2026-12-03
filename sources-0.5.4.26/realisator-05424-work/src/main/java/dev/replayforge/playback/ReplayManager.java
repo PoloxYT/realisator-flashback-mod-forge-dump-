@@ -577,7 +577,12 @@ public final class ReplayManager {
 
     /** Paquets qui agiraient sur le joueur local alors qu'il sert maintenant de caméra. */
     private static boolean filtered(Packet<?> p) {
-        return p instanceof ClientboundPlayerPositionPacket
+        // Signed player-chat packets cannot be faithfully replayed offline:
+        // their original signature chain/session may be expired or incomplete.
+        // Passing them to vanilla chat validation can disconnect the synthetic
+        // replay connection and send the player back to the title screen.
+        return p instanceof ClientboundPlayerChatPacket
+                || p instanceof ClientboundPlayerPositionPacket
                 || p instanceof ClientboundPlayerAbilitiesPacket
                 || p instanceof ClientboundSetCarriedItemPacket
                 || p instanceof ClientboundSetExperiencePacket
