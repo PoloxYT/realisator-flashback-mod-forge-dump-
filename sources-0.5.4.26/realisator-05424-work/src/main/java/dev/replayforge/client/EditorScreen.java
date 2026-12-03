@@ -104,11 +104,6 @@ public class EditorScreen extends Screen {
     private Drag drag = Drag.NONE;
     private double dragStartX, dragStartY, panStartView;
     private long dragDelta, lastClickTime;
-    /** Offset between the mouse and the selected export-range handle, in replay milliseconds. */
-    private double rangeDragOffsetMs;
-    /** Mouse button owning the range-handle gesture; unrelated releases must not cancel it. */
-    private int rangeDragButton = -1;
-    private long rangeAutoPanNanos;
     private KeyRef lastClickKey;
     private Win dragWin;
     private int dragOffX, dragOffY;
@@ -306,7 +301,6 @@ public class EditorScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float partial) {
-        pollRangeHandleDrag();
         if (cameraFocus) captureCursor();
         ui.begin(g, mx, my, layerAt(mx, my));
         if (!uiHidden) {
@@ -689,87 +683,10 @@ public class EditorScreen extends Screen {
         return Timeline.visibleRange(ReplayManager.duration());
     }
 
-    /**
-     * Keep range handles reachable when the timeline is zoomed or panned and
-     * the real marker lies outside the viewport. The handle is pinned to the
-     * nearest visible edge; dragging it will auto-pan the timeline.
-     */
-    private int rangeHandleX(long time) {
-        double x = timeToX(time);
-        double min = areaX() + 4.0;
-        double max = Math.max(min, width - 4.0);
-        if (!Double.isFinite(x)) return (int) Math.round(min);
-        return (int) Math.round(Math.max(min, Math.min(max, x)));
-    }
-
-    private void drawRangeHandle(GuiGraphics g, long time, int rb) {
-        int px = rangeHandleX(time);
-        g.fill(px - 4, rb - 11, px + 5, rb + 1, 0xFFFFFFFF);
-        g.fill(px - 1, rb - 9, px + 2, rb - 1, Ui.PINK);
-    }
-
-    /**
-     * The range gesture is polled directly from GLFW while its owning button is
-     * down. Screen.mouseDragged is not the sole source of truth: Forge/vanilla
-     * can route a transient drag/release to an overlay, which used to leave the
-     * handle visually present but no longer updating.
-     */
-    private void pollRangeHandleDrag() {
-        if (drag != Drag.IN && drag != Drag.OUT || rangeDragButton < 0
-                || minecraft == null || Exporter.isRunning()) return;
-        long window = minecraft.getWindow().getWindow();
-        if (GLFW.glfwGetMouseButton(window, rangeDragButton) != GLFW.GLFW_PRESS) return;
-        GLFW.glfwGetCursorPos(window, physicalMouseX, physicalMouseY);
-        double scale = minecraft.getWindow().getGuiScale();
-        updateRangeHandleDrag(physicalMouseX[0] / scale, true);
-    }
-
-    private void updateRangeHandleDrag(double mx, boolean allowAutoPan) {
-        if (drag != Drag.IN && drag != Drag.OUT) return;
-
-        if (allowAutoPan) {
-            long now = System.nanoTime();
-            double elapsed = Math.max(0L, now - rangeAutoPanNanos) / 1_000_000_000.0;
-            rangeAutoPanNanos = now;
-            double direction = drag == Drag.OUT && mx >= width - 18.0 ? 1.0
-                    : drag == Drag.IN && mx <= areaX() + 18.0 ? -1.0 : 0.0;
-            if (direction != 0.0) {
-                double edge = direction > 0.0
-                        ? Mth.clamp((mx - (width - 18.0)) / 18.0, 0.15, 1.0)
-                        : Mth.clamp(((areaX() + 18.0) - mx) / 18.0, 0.15, 1.0);
-                viewStart = Math.max(0.0, viewStart + direction * elapsed * 1500.0 * edge);
-            }
-        }
-
-        long duration = Math.max(0L, ReplayManager.duration());
-        if (duration == 0L) {
-            Timeline.inPoint = Timeline.outPoint = -1L;
-            Timeline.touch();
-            return;
-        }
-
-        long minSpan = Math.min(50L, duration);
-        long wanted = Math.max(0L, Math.min(rangeDragTime(mx), duration));
-        if (drag == Drag.IN) {
-            long end = Timeline.outPoint >= 0L
-                    ? Math.min(Timeline.outPoint, duration)
-                    : Math.min(shownRange()[1], duration);
-            end = Math.max(minSpan, end);
-            Timeline.outPoint = end;
-            Timeline.inPoint = Math.max(0L, Math.min(wanted, end - minSpan));
-        } else {
-            long start = Timeline.inPoint >= 0L
-                    ? Math.min(Timeline.inPoint, duration)
-                    : Math.max(0L, Math.min(shownRange()[0], duration));
-            start = Math.min(start, duration - minSpan);
-            Timeline.inPoint = start;
-            Timeline.outPoint = Math.min(duration, Math.max(wanted, start + minSpan));
-        }
-        Timeline.touch();
-    }
-
-    private long rangeDragTime(double mx) {
-        return Math.round((xToTime(mx) + rangeDragOffsetMs) / 50.0) * 50L;
+    private void drawRangeHandle(GuiGraphics g, double x, int rb) {
+        if (!Double.isFinite(x) || x < areaX() - 2.0 || x > width + 2.0) return;
+        int px = (int) Math.round(x);
+        g.fill(px - 2, rb - 9, px + 2, rb, 0xFFFFFFFF);
     }
 
     private void drawCanvas(GuiGraphics g, List<Integer> rows) {
@@ -808,8 +725,8 @@ public class EditorScreen extends Screen {
             int left = (int) Math.max(ax, Math.min(width, x0));
             int right = (int) Math.max(ax, Math.min(width, x1));
             if (right > left) g.fill(left, rb - 5, right, rb - 1, Ui.PINK);
-            drawRangeHandle(g, rg[0], rb);
-            drawRangeHandle(g, rg[1], rb);
+            drawRangeHandle(g, x0, rb);
+            drawRangeHandle(g, x1, rb);
         }
 
         for (Marker m : ReplayManager.markers()) {
@@ -877,21 +794,10 @@ public class EditorScreen extends Screen {
         if (my < rb) {
             if (button != 0) return true;
             long[] rg = shownRange();
-            int xin = rangeHandleX(rg[0]), xout = rangeHandleX(rg[1]);
-            double din = Math.abs(mx - xin), dout = Math.abs(mx - xout);
-            boolean inHit = my >= rb - 13 && my <= rb + 2 && din <= 10.0;
-            boolean outHit = my >= rb - 13 && my <= rb + 2 && dout <= 10.0;
-            if (inHit || outHit) {
-                checkpoint();
-                // If the handles overlap on a short range, pick the one nearest
-                // the cursor instead of always selecting the start marker.
-                drag = inHit && (!outHit || din < dout) ? Drag.IN : Drag.OUT;
-                long marker = drag == Drag.IN ? rg[0] : rg[1];
-                rangeDragOffsetMs = marker - xToTime(mx);
-                rangeDragButton = button;
-                rangeAutoPanNanos = System.nanoTime();
-                dragStartX = mx;
-            } else {
+            double xin = timeToX(rg[0]), xout = timeToX(rg[1]);
+            if (my >= rb - 10 && Math.abs(mx - xin) <= 5) { checkpoint(); drag = Drag.IN; }
+            else if (my >= rb - 10 && Math.abs(mx - xout) <= 5) { checkpoint(); drag = Drag.OUT; }
+            else {
                 drag = Drag.SCRUB;
                 scrubTo(mx, false);
             }
@@ -1122,10 +1028,8 @@ public class EditorScreen extends Screen {
                 dragWin.x = Mth.clamp((int) mx - dragOffX, 0, Math.max(0, width - dragWin.w));
                 dragWin.y = Mth.clamp((int) my - dragOffY, 0, Math.max(0, height - 20));
             }
-            case IN, OUT -> {
-                // Updated from the frame poll below so intermittent mouse-drag callbacks
-                // cannot silently drop the active range-handle gesture.
-            }
+            case IN -> Timeline.moveRangeStart(snap(mx), ReplayManager.duration());
+            case OUT -> Timeline.moveRangeEnd(snap(mx), ReplayManager.duration());
             case SPLIT_RP -> rpWidthPref = Mth.clamp(width - (int) mx, 100, Math.max(100, width / 2));
             case SPLIT_TL -> tlHeightPref = Mth.clamp(height - (int) my, 70, Math.max(70, height * 2 / 3));
             case SPLIT_LABEL -> labelWidthPref = Mth.clamp((int) mx, 70, Math.max(70, width / 3));
@@ -1140,16 +1044,6 @@ public class EditorScreen extends Screen {
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
         Drag d = drag;
-        // A release from another mouse button must not terminate the active
-        // left-button range drag. This was an intermittent source of a stuck end handle.
-        if ((d == Drag.IN || d == Drag.OUT) && button != rangeDragButton) return false;
-        if (d == Drag.IN || d == Drag.OUT) {
-            updateRangeHandleDrag(mx, false);
-            drag = Drag.NONE;
-            rangeDragButton = -1;
-            return true;
-        }
-
         drag = Drag.NONE;
         // Ne pas couper le vol au relâchement : le focus persiste jusqu'au clic dans une autre zone.
         dragWin = null;
@@ -1313,8 +1207,8 @@ public class EditorScreen extends Screen {
             case InputConstants.KEY_A -> {
                 if (ctrl) selectAll();
             }
-            case InputConstants.KEY_I -> { checkpoint(); Timeline.inPoint = ctrl ? -1 : ReplayManager.timeMs(); Timeline.touch(); }
-            case InputConstants.KEY_O -> { checkpoint(); Timeline.outPoint = ctrl ? -1 : ReplayManager.timeMs(); Timeline.touch(); }
+            case InputConstants.KEY_I -> { checkpoint(); Timeline.setInPoint(ctrl ? -1L : ReplayManager.timeMs(), ReplayManager.duration()); }
+            case InputConstants.KEY_O -> { checkpoint(); Timeline.setOutPoint(ctrl ? -1L : ReplayManager.timeMs(), ReplayManager.duration()); }
             case InputConstants.KEY_P -> {
                 ReplayManager.previewing = false;
                 ReplayManager.togglePlay();
