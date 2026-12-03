@@ -130,8 +130,8 @@ public final class ClientEvents {
             ReplayManager.previewing = false;
             ReplayManager.togglePlay();
         }
-        while (Keys.IN.consumeClick()) { Timeline.inPoint = ReplayManager.timeMs(); Timeline.touch(); }
-        while (Keys.OUT.consumeClick()) { Timeline.outPoint = ReplayManager.timeMs(); Timeline.touch(); }
+        while (Keys.IN.consumeClick()) Timeline.setInPoint(ReplayManager.timeMs(), ReplayManager.duration());
+        while (Keys.OUT.consumeClick()) Timeline.setOutPoint(ReplayManager.timeMs(), ReplayManager.duration());
         while (Keys.INTERP.consumeClick()) {
             Timeline.setCameraInterpolation(Timeline.current.next());
             p.displayClientMessage(Component.translatable("gui.realisator.interp", Hud.label(Timeline.current)), true);
