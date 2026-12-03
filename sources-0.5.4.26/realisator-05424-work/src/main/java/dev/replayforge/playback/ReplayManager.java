@@ -128,6 +128,8 @@ public final class ReplayManager {
     private static int appliedTl, blockFrontier, undoApplied;
     private static long targetTime;
     private static boolean restarting, firstReady, showScreenOnReady;
+    /** Start time of a segment load that has not produced a ClientLevel yet. */
+    private static long missingLevelSinceNanos;
     /** Empêche le chargement récursif provoqué par les rendus imbriqués dans handleLogin(). */
     private static boolean pumping;
     private static boolean cameraPlaced;
@@ -187,7 +189,12 @@ public final class ReplayManager {
         return switch (phase) {
             case DECODING -> 0.4f * decoded.get() / Math.max(1, totalPackets);
             case PRELOAD -> 0.4f + 0.5f * preDone / Math.max(1, preTotal);
-            case UNDO -> 0.95f;
+            case UNDO -> {
+                int undoTotal = prep == null || segIdx < 0 || segIdx >= prep.segs.size()
+                        ? 0 : prep.segs.get(segIdx).undo.size();
+                yield undoTotal == 0 ? 0.99f
+                        : 0.90f + 0.09f * (1f - (float) undoApplied / undoTotal);
+            }
             default -> 1f;
         };
     }
@@ -253,6 +260,8 @@ public final class ReplayManager {
         future = null;
         active = false;
         phase = Phase.NONE;
+        restarting = false;
+        missingLevelSinceNanos = 0L;
         prep = null;
         recordedStateIds = null;
         remapBlockStates = false;
@@ -765,31 +774,64 @@ public final class ReplayManager {
     /** Recrée le monde du segment demandé et lance son préchargement. */
     private static void startSegmentLoad(Minecraft mc, int seg, boolean sync) {
         restarting = true;
+        missingLevelSinceNanos = 0L;
+        boolean loadScheduled = false;
         try {
             disconnect(mc);
             if (channel != null) channel.close();
             build(mc);
             applyPacket(prep.pk[prep.segs.get(0).start]);
             for (int s = 1; s <= seg; s++) applyPacket(prep.pk[prep.segs.get(s).start]);
+
+            Seg sg = prep.segs.get(seg);
+            sg.undo = new ArrayList<>();
+            // Le cache de chunks vanilla ne garde que ceux proches du joueur : on l'agrandit pour tout contenir.
+            applyPacket(new ClientboundSetChunkCacheRadiusPacket(sg.radius));
+            applyPacket(new ClientboundSetChunkCacheCenterPacket(sg.cx, sg.cz));
+            segIdx = seg;
+            preSub = 0;
+            preStep = 0;
+            preDone = 0;
+            preTotal = sg.load.length + sg.once.length + sg.blockCount;
+            appliedTl = blockFrontier = undoApplied = 0;
+            lastPlayer = null;
+            if (pendingPose == null) pendingPose = lastPose;
+            phase = Phase.PRELOAD;
+            showScreenOnReady = !sync;
+            loadScheduled = true;
+            ReplayForge.LOGGER.info(
+                    "Loading replay segment {}/{} at {} ms ({} chunks, {} timeline packets)",
+                    seg + 1, prep.segs.size(), sg.startTime, sg.load.length, sg.tl.length);
+            if (!sync) mc.setScreen(new ReplayLoadingScreen());
         } finally {
-            restarting = false;
+            // Keep the logout guard active through PRELOAD and UNDO. Client
+            // logout events can be delivered after clearLevel() has returned.
+            if (!loadScheduled) restarting = false;
         }
-        Seg sg = prep.segs.get(seg);
-        sg.undo = new ArrayList<>();
-        // Le cache de chunks vanilla ne garde que ceux proches du joueur : on l'agrandit pour tout contenir.
-        applyPacket(new ClientboundSetChunkCacheRadiusPacket(sg.radius));
-        applyPacket(new ClientboundSetChunkCacheCenterPacket(sg.cx, sg.cz));
-        segIdx = seg;
-        preSub = 0;
-        preStep = 0;
-        preDone = 0;
-        preTotal = sg.load.length + sg.once.length + sg.blockCount;
-        appliedTl = blockFrontier = undoApplied = 0;
-        lastPlayer = null;
-        if (pendingPose == null) pendingPose = lastPose;
-        phase = Phase.PRELOAD;
-        showScreenOnReady = !sync;
-        if (!sync) mc.setScreen(new ReplayLoadingScreen());
+    }
+
+    /**
+     * A failed Login/Respawn packet can leave the synthetic client without a level.
+     * Do not silently spin forever at the loading screen in that case.
+     */
+    private static boolean requireReplayLevel(Minecraft mc, String stage) {
+        if (mc.level != null) {
+            missingLevelSinceNanos = 0L;
+            return true;
+        }
+
+        long now = System.nanoTime();
+        if (missingLevelSinceNanos == 0L) missingLevelSinceNanos = now;
+        if (now - missingLevelSinceNanos >= 5_000_000_000L) {
+            ReplayForge.LOGGER.error(
+                    "Replay segment {} stalled during {}: no ClientLevel after 5 seconds (target={} ms, phase={})",
+                    segIdx + 1, stage, targetTime, phase);
+            mc.gui.getChat().addMessage(Component.literal(
+                    "Realisator: replay segment failed to load (client world missing). See latest.log."));
+            close();
+            mc.setScreen(new TitleScreen());
+        }
+        return false;
     }
 
     private static void build(Minecraft mc) {
@@ -839,7 +881,11 @@ public final class ReplayManager {
     private static void preload(Minecraft mc, long deadline) {
         Seg sg = prep.segs.get(segIdx);
         ClientLevel lvl = mc.level;
-        if (lvl == null) return;
+        if (lvl == null) {
+            requireReplayLevel(mc, "preload");
+            return;
+        }
+        missingLevelSinceNanos = 0L;
         int guard = 0;
         while (phase == Phase.PRELOAD) {
             if (preSub == 0) {
@@ -895,7 +941,11 @@ public final class ReplayManager {
     private static void undoSlice(Minecraft mc, long deadline) {
         Seg sg = prep.segs.get(segIdx);
         ClientLevel lvl = mc.level;
-        if (lvl == null) return;
+        if (lvl == null) {
+            requireReplayLevel(mc, "undo");
+            return;
+        }
+        missingLevelSinceNanos = 0L;
         while (undoApplied > 0) {
             Undo u = sg.undo.get(--undoApplied);
             lvl.setServerVerifiedBlockState(u.pos(), u.old(), 19);
@@ -912,6 +962,9 @@ public final class ReplayManager {
                     savedIn, savedOut, replayDuration);
         }
         phase = Phase.READY;
+        restarting = false;
+        missingLevelSinceNanos = 0L;
+        ReplayForge.LOGGER.info("Replay segment {} is ready at {} ms", segIdx + 1, targetTime);
         if (showScreenOnReady) {
             Screen s = firstReady ? new EditorScreen() : EditorScreen.restorable();
             mc.setScreen(s);
