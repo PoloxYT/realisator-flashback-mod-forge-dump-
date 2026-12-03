@@ -124,12 +124,9 @@ public final class Exporter {
     }
 
     public static long[] range() {
-        List<Keyframe> k = Timeline.keyframes();
-        if (k.size() < 2) return null;
-        long s = Timeline.inPoint >= 0 ? Timeline.inPoint : k.get(0).time();
-        long e = Timeline.outPoint >= 0 ? Timeline.outPoint : k.get(k.size() - 1).time();
-        // Keep invalid/negative timestamps out of VideoClock and frame-count math.
-        return s >= 0L && e > s ? new long[]{s, e} : null;
+        if (Timeline.keyframes().size() < 2) return null;
+        long[] range = Timeline.visibleRange(ReplayManager.duration());
+        return range[1] > range[0] ? range : null;
     }
 
     public static void startFromTimeline(Minecraft mc) {
