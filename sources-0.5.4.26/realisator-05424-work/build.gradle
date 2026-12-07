@@ -84,6 +84,22 @@ tasks.register('timelineRangeRegressionTest', JavaExec) {
     mainClass = 'test.TimelineRangeRegressionTest'
 }
 
+def itemRegistryMappingRegressionClasses = layout.buildDirectory.dir('classes/java/itemRegistryMappingRegression')
+
+tasks.register('compileItemRegistryMappingRegressionTest', JavaCompile) {
+    source = file('tests/standalone/ItemRegistryMappingRegressionTest.java')
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath
+    destinationDirectory = itemRegistryMappingRegressionClasses
+    options.encoding = 'UTF-8'
+}
+
+tasks.register('itemRegistryMappingRegressionTest', JavaExec) {
+    dependsOn tasks.named('compileItemRegistryMappingRegressionTest')
+    classpath = files(itemRegistryMappingRegressionClasses) + sourceSets.main.runtimeClasspath
+    mainClass = 'test.ItemRegistryMappingRegressionTest'
+}
+
 tasks.named('check').configure {
     dependsOn tasks.named('timelineRangeRegressionTest')
+    dependsOn tasks.named('itemRegistryMappingRegressionTest')
 }
