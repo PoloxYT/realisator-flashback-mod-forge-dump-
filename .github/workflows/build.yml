@@ -1,9 +1,10 @@
-name: Temporary Realisator F3+F4 fix build
+name: Realisator 0.5.4.27.1 - Forge build
 
 on:
   push:
     branches:
       - chatgpt/fix-f3f4-creative-20261201
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,7 +13,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -22,16 +23,16 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Build Forge 1.20.1 mod
-        working-directory: sources-0.5.4.26/realisator-05424-work
+      - name: Build and run regression tests
+        working-directory: realisator-0.5.4.27.1
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon build
+          ./gradlew --no-daemon clean build
 
-      - name: Upload compiled JAR
+      - name: Upload JAR
         uses: actions/upload-artifact@v4
         with:
-          name: realisator-f3f4-fix-build
-          path: sources-0.5.4.26/realisator-05424-work/build/libs/*.jar
+          name: realisator-1.20.1-0.5.4.27.1
+          path: realisator-0.5.4.27.1/build/libs/*.jar
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
