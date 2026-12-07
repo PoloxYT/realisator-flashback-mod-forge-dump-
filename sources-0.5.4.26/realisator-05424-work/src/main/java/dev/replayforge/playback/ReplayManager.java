@@ -16,6 +16,7 @@ import dev.replayforge.edit.Timeline;
 import dev.replayforge.edit.TimelineStorage;
 import dev.replayforge.format.Marker;
 import dev.replayforge.format.McprIO;
+import dev.replayforge.format.ItemRegistryMapping;
 import dev.replayforge.format.ReplaySession;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
@@ -143,7 +144,7 @@ public final class ReplayManager {
     /** ID d'état enregistré -> état dans les registres locaux. Null = replay ancien sans palette. */
     private static volatile BlockState[] recordedStateIds;
     private static volatile boolean remapBlockStates;
-    private static volatile Item[] recordedItemIds;
+    private static volatile ItemRegistryMapping<Item> recordedItemMapping;
     private static volatile boolean remapItems;
 
     // Suivi d'un joueur (caméra liée à un joueur avec un décalage libre)
@@ -226,7 +227,7 @@ public final class ReplayManager {
         errors = 0;
         recordedStateIds = null;
         remapBlockStates = false;
-        recordedItemIds = null;
+        recordedItemMapping = null;
         remapItems = false;
         firstReady = true;
         resetOverrides();
@@ -256,7 +257,7 @@ public final class ReplayManager {
         prep = null;
         recordedStateIds = null;
         remapBlockStates = false;
-        recordedItemIds = null;
+        recordedItemMapping = null;
         remapItems = false;
         listener = null;
         conn = null;
@@ -690,32 +691,55 @@ public final class ReplayManager {
 
     private static void prepareItemRemapping() {
         remapItems = false;
-        recordedItemIds = null;
-        if (prep == null || prep.session.meta.itemPalette == null || prep.session.meta.itemPalette.isEmpty()) return;
-        List<String> names = prep.session.meta.itemPalette;
-        Item[] map = new Item[names.size()];
-        int changed = 0, missing = 0;
-        for (int i = 0; i < names.size(); i++) {
-            ResourceLocation key = ResourceLocation.tryParse(names.get(i));
-            if (key == null || !ForgeRegistries.ITEMS.containsKey(key)) { missing++; continue; }
-            map[i] = ForgeRegistries.ITEMS.getValue(key);
-            if (map[i] != BuiltInRegistries.ITEM.byId(i)) changed++;
+        recordedItemMapping = null;
+        if (prep == null || prep.session.meta.itemPalette == null || prep.session.meta.itemPalette.isEmpty()) {
+            ReplayForge.LOGGER.warn("This replay has no item registry palette; modded item IDs cannot be safely remapped.");
+            return;
         }
-        recordedItemIds = map;
-        remapItems = changed > 0;
-        if (remapItems) ReplayForge.LOGGER.info("Remapping {} recorded item IDs; {} items unavailable", changed, missing);
+
+        List<String> names = prep.session.meta.itemPalette;
+        recordedItemMapping = ItemRegistryMapping.create(names, name -> {
+            ResourceLocation key = ResourceLocation.tryParse(name);
+            return key == null || !ForgeRegistries.ITEMS.containsKey(key)
+                    ? null : ForgeRegistries.ITEMS.getValue(key);
+        }, BuiltInRegistries.ITEM::byId);
+
+        remapItems = recordedItemMapping.requiresRemapping();
+        if (remapItems) {
+            ReplayForge.LOGGER.info("Remapping {} recorded item IDs; {} items unavailable",
+                    recordedItemMapping.changedCount(), recordedItemMapping.missingCount());
+        }
+        if (recordedItemMapping.missingCount() > 0) {
+            ReplayForge.LOGGER.warn("{} recorded item(s) are missing locally; they will appear as named barrier placeholders instead of unrelated mod items.",
+                    recordedItemMapping.missingCount());
+        }
     }
 
     private static ItemStack remapItem(ItemStack old) {
         if (!remapItems || old == null || old.isEmpty()) return old;
-        Item[] map = recordedItemIds;
+        ItemRegistryMapping<Item> mapping = recordedItemMapping;
         int id = BuiltInRegistries.ITEM.getId(old.getItem());
-        if (map == null || id < 0 || id >= map.length || map[id] == null) return old;
-        Item corrected = map[id];
+        if (mapping == null || !mapping.containsId(id)) {
+            return missingReplayItem(id, old.getCount(), null);
+        }
+
+        Item corrected = mapping.itemAt(id);
+        if (corrected == null) {
+            return missingReplayItem(id, old.getCount(), mapping.nameAt(id));
+        }
         if (corrected == old.getItem()) return old;
+
         ItemStack result = new ItemStack(corrected, old.getCount());
         if (old.hasTag()) result.setTag(old.getTag().copy());
         return result;
+    }
+
+    private static ItemStack missingReplayItem(int id, int count, String recordedName) {
+        String name = recordedName == null || recordedName.isBlank()
+                ? "unknown registry ID " + id : recordedName;
+        ItemStack placeholder = new ItemStack(net.minecraft.world.item.Items.BARRIER, Math.max(1, count));
+        placeholder.setHoverName(Component.literal("Missing replay item: " + name));
+        return placeholder;
     }
 
     private static Packet<?> remapItemPacket(Packet<?> p) {
